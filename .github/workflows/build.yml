@@ -19,18 +19,26 @@ jobs:
         with:
           repository: carstene1ns/3ds-bannertool
           path: 3ds-bannertool
-      - name: Install 3ds-quirc & build bannertool/makerom
+      - uses: actions/checkout@v4
+        with:
+          repository: dlbeer/quirc
+          path: quirc
+      - name: Build quirc, bannertool and makerom
         run: |
-          dkp-pacman -Syu --noconfirm 3ds-quirc
-          mkdir -p /opt/devkitpro/tools/bin
+          mkdir -p /opt/devkitpro/portlibs/3ds/include /opt/devkitpro/portlibs/3ds/lib /opt/devkitpro/tools/bin
+          /opt/devkitpro/devkitARM/bin/arm-none-eabi-gcc -O2 -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -Iquirc/lib -c quirc/lib/decode.c quirc/lib/identify.c quirc/lib/quirc.c quirc/lib/version_db.c
+          /opt/devkitpro/devkitARM/bin/arm-none-eabi-ar rcs /opt/devkitpro/portlibs/3ds/lib/libquirc.a decode.o identify.o quirc.o version_db.o
+          cp quirc/lib/quirc.h /opt/devkitpro/portlibs/3ds/include/
+          rm -f decode.o identify.o quirc.o version_db.o
           cmake -S 3ds-bannertool -B 3ds-bannertool/build -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/tools
           cmake --build 3ds-bannertool/build
           cmake --install 3ds-bannertool/build
           make -C Project_CTR/makerom deps
           make -C Project_CTR/makerom
           cp Project_CTR/makerom/bin/makerom /opt/devkitpro/tools/bin/makerom
-          rm -rf 3ds-bannertool Project_CTR
+          rm -rf quirc 3ds-bannertool Project_CTR
           chmod +x /opt/devkitpro/tools/bin/bannertool /opt/devkitpro/tools/bin/makerom
+   
       - name: Generate stylish icon, banner, jingle and compile CIA
         env:
           DEVKITPRO: /opt/devkitpro
