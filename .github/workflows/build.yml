@@ -1,0 +1,99 @@
+name: Build FileExplorer3DS CIA
+on: [push]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: 3DSGuy/Project_CTR
+          path: Project_CTR
+      - uses: actions/checkout@v4
+        with:
+          repository: carstene1ns/3ds-bannertool
+          path: 3ds-bannertool
+      - name: Install 3ds-quirc & build bannertool/makerom
+        run: |
+          dkp-pacman -Syu --noconfirm 3ds-quirc
+          mkdir -p /opt/devkitpro/tools/bin
+          cmake -S 3ds-bannertool -B 3ds-bannertool/build -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/tools
+          cmake --build 3ds-bannertool/build
+          cmake --install 3ds-bannertool/build
+          make -C Project_CTR/makerom deps
+          make -C Project_CTR/makerom
+          cp Project_CTR/makerom/bin/makerom /opt/devkitpro/tools/bin/makerom
+          rm -rf 3ds-bannertool Project_CTR
+          chmod +x /opt/devkitpro/tools/bin/bannertool /opt/devkitpro/tools/bin/makerom
+      - name: Generate stylish icon, banner, jingle and compile CIA
+        env:
+          DEVKITPRO: /opt/devkitpro
+          DEVKITARM: /opt/devkitpro/devkitARM
+          CTRULIB: /opt/devkitpro/libctru
+        run: |
+          export PATH="$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH"
+          mkdir -p build
+          python3 -c '
+          import struct, zlib, wave, math
+          def save_png(p, w, h, px):
+              raw = b"".join(b"\x00" + b"".join(bytes(px[y*w+x]) for x in range(w)) for y in range(h))
+              chk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t+d)&0xffffffff)
+              open(p,"wb").write(b"\x89PNG\r\n\x1a\n" + chk(b"IHDR", struct.pack(">IIBBBBB",w,h,8,2,0,0,0)) + chk(b"IDAT", zlib.compress(raw)) + chk(b"IEND", b""))
+          def rect(px, W, H, rx, ry, rw, rh, c):
+              for y in range(max(0,ry), min(H,ry+rh)):
+                  for x in range(max(0,rx), min(W,rx+rw)): px[y*W+x] = c
+          def styled_icon(px, W, H, ox, oy, s):
+              out, tab, gold, hi, qbg, qfg = (15,18,28), (215,160,25), (245,195,45), (255,230,115), (20,28,44), (45,215,245)
+              rect(px,W,H,ox+2*s,oy+4*s,8*s,3*s,out); rect(px,W,H,ox+3*s,oy+5*s,6*s,2*s,tab)
+              rect(px,W,H,ox+2*s,oy+6*s,18*s,14*s,out); rect(px,W,H,ox+3*s,oy+7*s,16*s,12*s,gold)
+              rect(px,W,H,ox+3*s,oy+7*s,16*s,2*s,hi)
+              rect(px,W,H,ox+12*s,oy+12*s,10*s,10*s,out); rect(px,W,H,ox+13*s,oy+13*s,8*s,8*s,qbg)
+              rect(px,W,H,ox+14*s,oy+14*s,2*s,2*s,qfg); rect(px,W,H,ox+18*s,oy+14*s,2*s,2*s,qfg)
+              rect(px,W,H,ox+14*s,oy+18*s,2*s,2*s,qfg); rect(px,W,H,ox+17*s,oy+17*s,3*s,3*s,qfg)
+          ic48 = [(18,22,32)]*(48*48); styled_icon(ic48,48,48,0,0,2); save_png("build/icon.png",48,48,ic48)
+          ic24 = [(18,22,32)]*(24*24); styled_icon(ic24,24,24,0,0,1); save_png("build/icon_small.png",24,24,ic24)
+          bn = [(18,22,32)]*(256*128); styled_icon(bn,256,128,92,28,3); save_png("build/banner.png",256,128,bn)
+          sr = 32000; smp = bytearray()
+          for idx, f in enumerate((783.99, 987.77, 1174.66, 1567.98)):
+              d = int(sr * (0.11 if idx < 3 else 0.32))
+              for i in range(d):
+                  env = math.sin(math.pi * min(1.0, i / (sr * 0.01))) * max(0.0, 1.0 - (i / d) * 0.75)
+                  v = int(17000 * env * (math.sin(2*math.pi*f*i/sr) + 0.25*math.sin(4*math.pi*f*i/sr)))
+                  smp += struct.pack("<h", max(-32767, min(32767, v)))
+          w = wave.open("build/audio.wav","w"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(smp); w.close()
+          '
+          make cia
+      - name: Generate FBI QR Code
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          python3 -c '
+          import os, urllib.request, urllib.parse
+          url = "https://" + ".".join(["github", "com"]) + "/" + os.environ["REPO"] + "/releases/download/latest/FileExplorer3DS.cia"
+          qr_api = "https://" + ".".join(["api", "qrserver", "com"]) + "/v1/create-qr-code/?size=250x250&data=" + urllib.parse.quote(url)
+          urllib.request.urlretrieve(qr_api, "qr.png")
+          '
+      - name: Upload CIA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FileExplorer3DS-CIA
+          path: |
+            FileExplorer3DS.cia
+            qr.png
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: FileExplorer3DS (Latest Build)
+          body: |
+            ### Direct Install via FBI (Scan QR Code)
+            ![FBI QR Code](../../releases/download/latest/qr.png)
+          files: |
+            FileExplorer3DS.cia
+            qr.png
